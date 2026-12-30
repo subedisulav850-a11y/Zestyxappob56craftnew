@@ -1,11 +1,20 @@
+
 name: Zesty Craft CI
 
 on:
   push:
-    branches: [ main, master, develop ]
+    branches:
+      - main
+      - master
+      - develop
   pull_request:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   JAVA_VERSION: "17"
@@ -14,90 +23,103 @@ env:
 
 jobs:
   build:
-    name: Build Debug + Release
+    name: Build Debug and Release APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK ${{ env.JAVA_VERSION }}
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
-          cache: gradle
+          java-version: "17"
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Accept licenses
+      - name: Install Android SDK packages
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-${{ env.ANDROID_API }}" "build-tools;${{ env.BUILD_TOOLS }}" "ndk;26.1.10909125" "cmake;3.22.1"
+          yes | sdkmanager --licenses || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;26.1.10909125" \
+            "cmake;3.22.1"
 
-      - name: Grant execute on gradlew
+      - name: Install Gradle 8.5
         run: |
-          if [ ! -f gradlew ]; then
-            gradle wrapper --gradle-version 8.5
-          fi
-          chmod +x gradlew
+          curl -fL https://services.gradle.org/distributions/gradle-8.5-bin.zip -o gradle.zip
+          unzip -q gradle.zip -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.5/bin" >> "$GITHUB_PATH"
+          rm gradle.zip
 
-      - name: Cache Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-
+      - name: Check Gradle
+        run: gradle --version
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace --no-daemon
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace --no-daemon
 
-      - name: Build release APK
-        run: ./gradlew assembleRelease --stacktrace --no-daemon
+      - name: Build Release APK
+        run: gradle assembleRelease --stacktrace --no-daemon
 
-      - name: Upload debug APK
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: zesty-craft-debug
           path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
 
-      - name: Upload release APK
+      - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
           name: zesty-craft-release
           path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30
 
   lint:
-    name: Lint
+    name: Android Lint
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-          cache: gradle
-      - uses: android-actions/setup-android@v4
-      - name: Wrapper
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK
         run: |
-          if [ ! -f gradlew ]; then gradle wrapper --gradle-version 8.5; fi
-          chmod +x gradlew
-      - name: Lint
-        run: ./gradlew lintDebug --stacktrace --no-daemon || true
-      - name: Upload lint report
+          yes | sdkmanager --licenses || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Install Gradle 8.5
+        run: |
+          curl -fL https://services.gradle.org/distributions/gradle-8.5-bin.zip -o gradle.zip
+          unzip -q gradle.zip -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.5/bin" >> "$GITHUB_PATH"
+          rm gradle.zip
+
+      - name: Run Lint
+        run: gradle lintDebug --stacktrace --no-daemon
+
+      - name: Upload Lint Report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: lint-report
+          name: zesty-craft-lint-report
           path: app/build/reports/lint-results*.html
           if-no-files-found: ignore
+          retention-days: 14
